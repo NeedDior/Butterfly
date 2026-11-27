@@ -1,5 +1,9 @@
 # Lepidoptera Terminal
 
+<p align="center">
+  <img src="assets/demo.gif" alt="A monarch butterfly drawn in 0s and 1s, flapping its wings in 3D" width="720">
+</p>
+
 Real-time 3D butterflies rendered entirely in ASCII characters, in the browser. No libraries, no build step: one HTML file.
 
 ## Features
