@@ -1,0 +1,666 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lepidoptera Terminal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: full-bleed ASCII render; shell prompt + controls float top-left, field-guide card bottom-left, render stats bottom-right */
+:root{
+  --bg:#07080b;
+  --panel:rgba(11,13,18,.84);
+  --line:#222837;
+  --fg:#e1e5ec;
+  --dim:#7f8798;
+  --accent:#f28a1e;
+  --mono:"JetBrains Mono",ui-monospace,"Cascadia Mono",Consolas,"Courier New",monospace;
+  --serif:"Instrument Serif","Iowan Old Style",Georgia,serif;
+  color-scheme:dark;
+}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--fg)}
+body{font-family:var(--mono);font-size:12px;-webkit-font-smoothing:antialiased}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;background:var(--bg)}
+canvas.dragging{cursor:grabbing}
+
+.hud{position:fixed;top:calc(env(safe-area-inset-top,0px) + 14px);left:max(14px,env(safe-area-inset-left,0px));right:max(14px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:8px;align-items:flex-start;pointer-events:none;z-index:2}
+.hud>*{pointer-events:auto}
+.cmd{background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:7px 10px;color:var(--dim);max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;backdrop-filter:blur(6px)}
+.cmd b{color:var(--accent);font-weight:600}
+.cmd .arg{color:var(--fg)}
+.cursor{display:inline-block;width:.6em;height:1.05em;vertical-align:-2px;background:var(--accent);margin-left:2px;animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+.row{display:flex;flex-wrap:wrap;gap:6px;max-width:100%}
+button,select{font:inherit;font-size:11px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:6px 9px;cursor:pointer;backdrop-filter:blur(6px);line-height:1.2}
+button:hover,select:hover{border-color:#3a4256}
+button:focus-visible,select:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
+button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.sw{display:inline-block;width:8px;height:8px;margin-right:6px;vertical-align:0;background:var(--c)}
+.sep{width:1px;background:var(--line);margin:0 2px}
+label.sel{display:inline-flex;align-items:center;gap:6px;color:var(--dim);font-size:11px;background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:0 0 0 9px}
+label.sel select{border:0;background:transparent;padding:6px 8px 6px 2px}
+
+.card{position:fixed;left:max(14px,env(safe-area-inset-left,0px));bottom:calc(env(safe-area-inset-bottom,0px) + 14px);max-width:min(380px,calc(100% - 28px));pointer-events:none;z-index:2}
+.card h1{font-family:var(--serif);font-weight:400;font-size:34px;line-height:1;margin:0;color:var(--fg);text-wrap:balance}
+.card .latin{font-family:var(--serif);font-style:italic;font-size:18px;color:var(--accent);margin-top:2px}
+.card p{margin:8px 0 0;color:var(--dim);font-size:11px;line-height:1.55;max-width:46ch}
+
+.stats{position:fixed;right:max(14px,env(safe-area-inset-right,0px));bottom:calc(env(safe-area-inset-bottom,0px) + 14px);text-align:right;color:var(--dim);font-size:10.5px;line-height:1.6;font-variant-numeric:tabular-nums;pointer-events:none;z-index:2;letter-spacing:.02em}
+.stats span{color:var(--fg)}
+
+.hint{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 120px);color:var(--dim);font-size:11px;letter-spacing:.06em;text-transform:uppercase;pointer-events:none;transition:opacity 1.2s;z-index:2;white-space:nowrap}
+.hint.gone{opacity:0}
+.toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 14px);transform:translate(-50%,-8px);background:var(--panel);border:1px solid var(--accent);color:var(--fg);padding:7px 12px;border-radius:3px;font-size:11px;opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;z-index:3}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.keys{color:var(--dim);font-size:10px;letter-spacing:.03em}
+.keys kbd{font:inherit;color:var(--fg);border:1px solid var(--line);border-radius:2px;padding:0 4px}
+
+@media (max-width:640px){
+  .card h1{font-size:26px}
+  .card .latin{font-size:15px}
+  .card p{display:none}
+  .keys{display:none}
+  .hint{bottom:calc(env(safe-area-inset-bottom,0px) + 96px);font-size:10px;white-space:normal;text-align:center;width:calc(100% - 32px)}
+  .stats .long{display:none}
+}
+@media (prefers-reduced-motion:reduce){.cursor{animation:none}}
+</style>
+<style>body{margin:0}</style>
+</head>
+<body>
+<canvas id="screen" aria-label="Animated ASCII butterflies rendered in 3D"></canvas>
+
+<div class="hud">
+  <div class="cmd" id="cmd">$ <b>./lepidoptera</b> <span class="arg">--species monarch --glyphs classic</span><span class="cursor"></span></div>
+  <div class="row" id="species" role="group" aria-label="Species"></div>
+  <div class="row">
+    <label class="sel" for="glyphs">glyphs
+      <select id="glyphs">
+        <option value="classic">classic</option>
+        <option value="dense">dense</option>
+        <option value="binary">binary</option>
+        <option value="blocks">blocks</option>
+      </select>
+    </label>
+    <label class="sel" for="res">res
+      <select id="res">
+        <option value="0.72">fine</option>
+        <option value="1" selected>normal</option>
+        <option value="1.45">chunky</option>
+      </select>
+    </label>
+    <button id="color" aria-pressed="true">color</button>
+    <button id="follow" aria-pressed="false">follow cursor</button>
+    <button id="pause" aria-pressed="false">pause</button>
+    <button id="copy">copy frame</button>
+    <button id="reset">reset</button>
+  </div>
+  <div class="keys"><kbd>1</kbd>–<kbd>7</kbd> species · <kbd>space</kbd> pause · <kbd>C</kbd> color · <kbd>F</kbd> follow · <kbd>G</kbd> glyphs</div>
+</div>
+
+<div class="card" aria-live="polite">
+  <h1 id="sname">Monarch</h1>
+  <div class="latin" id="slatin">Danaus plexippus</div>
+  <p id="sfact"></p>
+</div>
+
+<div class="stats" id="stats"></div>
+<div class="hint" id="hint">drag to orbit · scroll to zoom · click to release a butterfly</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(() => {
+'use strict';
+const cvs = document.getElementById('screen');
+const ctx = cvs.getContext('2d', { alpha: false });
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const frac = v => v - Math.floor(v);
+const gs = (t, c, w) => { const d = (t - c) / w; return Math.exp(-d * d); };
+const ag = (t, c, wl, wr) => { const d = (t - c) / (t < c ? wl : wr); return Math.exp(-d * d); };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function hsl(h, s, l) {
+  h = (((h % 360) + 360) % 360) / 360;
+  const q = l < .5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+  const f = t => { t = (t + 1) % 1; return t < 1/6 ? p + (q - p) * 6 * t : t < .5 ? q : t < 2/3 ? p + (q - p) * (2/3 - t) * 6 : p; };
+  return [f(h + 1/3) * 255, f(h) * 255, f(h - 1/3) * 255];
+}
+const HUE = new Float32Array(360 * 3);
+for (let h = 0; h < 360; h++) { const c = hsl(h, .9, .6); HUE[h*3] = c[0]; HUE[h*3+1] = c[1]; HUE[h*3+2] = c[2]; }
+
+function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+/* ---------- species: wing outline R(t) in polar coords (t=0 points forward, t=PI points back) + scale pattern ---------- */
+const F_NORM = 0, F_IRID = 1, F_RAIN = 2, F_GLASS = 3;
+const DARK = [84, 64, 58];
+const SPECIES = [
+  { id: 'monarch', name: 'Monarch', latin: 'Danaus plexippus', accent: '#f28a1e', hz: 2.0, glide: .55, gloss: .25, body: [70, 52, 46],
+    fact: 'Migrates up to 4,800 km to overwinter in the fir forests of central Mexico. The black-veined orange warns birds it tastes of milkweed toxin.',
+    shape: t => 0.22 + 2.25 * ag(t, 1.05, .55, .36) + 1.5 * gs(t, 2.15, .5),
+    paint(t, s, x, y, h) {
+      let c = h ? [248, 142, 34] : [238, 114, 16], l = .82;
+      const vein = Math.abs(Math.sin(t * (h ? 9 : 11) + s * .9)) < .07 && s > .22;
+      const apex = !h && t < 1.25 && s > .72;
+      if (vein || s > .9 || apex || s < .08) { c = DARK; l = .26; }
+      if (s > .92 && s < .985 && frac(t * (h ? 8 : 10)) < .3) { c = [246, 240, 226]; l = .95; }
+      if (apex && s < .9 && frac(t * 7 + .3) < .3 && Math.abs(s - .81) < .05) { c = [252, 214, 160]; l = .9; }
+      return [c[0], c[1], c[2], l, F_NORM, 0];
+    } },
+  { id: 'morpho', name: 'Blue Morpho', latin: 'Morpho menelaus', accent: '#4f8cff', hz: 1.5, glide: .35, gloss: .95, body: [58, 50, 46],
+    fact: 'Its blue has no pigment at all. Ridged nanostructures on each scale interfere with light, so the color shifts as the wing turns. Orbit the camera to watch it.',
+    shape: t => 0.22 + 2.45 * ag(t, 1.1, .6, .4) + 1.65 * gs(t, 2.1, .52),
+    paint(t, s, x, y, h) {
+      if (s > .84 || (!h && t < .42) || s < .08) {
+        if (s > .9 && s < .96 && frac(t * 9) < .22) return [236, 236, 242, .9, F_NORM, 0];
+        return [DARK[0], DARK[1], DARK[2], .22, F_NORM, 0];
+      }
+      const vein = Math.abs(Math.sin(t * 10 + s)) < .07 && s > .25;
+      return [255, 255, 255, vein ? .55 : .98 - .25 * s, F_IRID, 0];
+    } },
+  { id: 'luna', name: 'Luna Moth', latin: 'Actias luna', accent: '#a8e6a0', hz: 2.6, glide: .2, gloss: .2, body: [232, 232, 220],
+    fact: 'Adults have no working mouth and live about a week. The long twisting tails jam bat sonar, making bats strike the tail instead of the body.',
+    shape: t => 0.2 + 2.0 * ag(t, 1.0, .5, .4) + 1.35 * gs(t, 2.1, .42) + 2.5 * gs(t, 2.8, .07),
+    spots: [[1.0, .55, .24], [2.1, .5, .22]],
+    paint(t, s, x, y, h) {
+      let c = [176, 236, 160], l = .72;
+      if (!h && t < .38) { c = [132, 76, 102]; l = .5; }
+      if (s > .93) { c = [214, 206, 124]; l = .8; }
+      for (const [st, ss, r0] of this.spots) {
+        const R = this.shape(st) * ss, ex = Math.sin(st) * R, ey = Math.cos(st) * R;
+        const d = Math.hypot(x - ex, y - ey) / r0;
+        if (d < 1) {
+          if (d < .35) { c = [238, 232, 204]; l = .95; }
+          else if (d < .6) { c = [246, 196, 86]; l = .85; }
+          else if (d < .82) { c = [112, 40, 62]; l = .32; }
+          else { c = [80, 120, 170]; l = .55; }
+        }
+      }
+      return [c[0], c[1], c[2], l, F_NORM, 0];
+    } },
+  { id: 'tiger', name: 'Tiger Swallowtail', latin: 'Papilio glaucus', accent: '#f5cf45', hz: 2.2, glide: .45, gloss: .25, body: [60, 48, 40],
+    fact: 'Some females are almost entirely black, mimicking the toxic pipevine swallowtail so birds leave them alone.',
+    shape: t => 0.2 + 2.3 * ag(t, 1.05, .5, .36) + 1.4 * gs(t, 2.05, .42) + 1.35 * gs(t, 2.72, .06),
+    paint(t, s, x, y, h) {
+      let c = [250, 212, 60], l = .86;
+      if (!h && x < 1.9 && frac(x * 1.15 + .15) < .24) { c = DARK; l = .22; }
+      if (h && x < .55) { c = DARK; l = .22; }
+      if (s > .8 || t > 2.62) { c = DARK; l = .22; }
+      if (s > .86 && s < .94 && frac(t * 8) < .4 && t < 2.6) { c = [250, 212, 60]; l = .8; }
+      if (h && s > .8 && s < .87 && frac(t * 8 + .5) < .35 && t < 2.5) { c = [86, 130, 236]; l = .7; }
+      if (h && t > 2.42 && t < 2.6 && s > .74 && s < .9) { c = [244, 120, 40]; l = .8; }
+      return [c[0], c[1], c[2], l, F_NORM, 0];
+    } },
+  { id: 'glasswing', name: 'Glasswing', latin: 'Greta oto', accent: '#9fd3dc', hz: 2.8, glide: .25, gloss: .6, body: [70, 46, 38],
+    fact: 'Wing panels are clear because irregular nanopillars cancel reflection. Predators looking for a butterfly mostly see leaves through it.',
+    shape: t => 0.2 + 2.2 * ag(t, 1.0, .5, .38) + 1.45 * gs(t, 2.15, .48),
+    paint(t, s, x, y, h) {
+      const vein = Math.abs(Math.sin(t * 12 + s)) < .1 && s > .15;
+      if (!h && t > .55 && t < 1.25 && s > .64 && s < .78) return [242, 242, 236, .85, F_NORM, 0];
+      if (s > .87 || vein || s < .1 || (!h && t < .35)) return h && s > .87 ? [128, 54, 42, .48, F_NORM, 0] : [84, 50, 38, .45, F_NORM, 0];
+      return [150, 196, 206, .26, F_GLASS, 0];
+    } },
+  { id: 'aurora', name: 'Aurora', latin: 'Lepidoptera imaginaria', accent: '#e07bff', hz: 1.9, glide: .4, gloss: .5, body: [90, 70, 110],
+    fact: 'Not a real species. A fantasy wing whose scales cycle through the spectrum, made for this screen only.',
+    shape: t => (0.2 + 2.4 * ag(t, 1.0, .55, .38) + 1.7 * gs(t, 2.15, .5) + .9 * gs(t, 2.75, .08)) * (1 + .04 * Math.sin(t * 24)),
+    paint(t, s, x, y, h) {
+      if (s > .93 && frac(t * 14) < .5) return [255, 255, 255, 1, F_NORM, 0];
+      const vein = Math.abs(Math.sin(t * 10 + s * 1.4)) < .08 && s > .2;
+      return [0, 0, 0, vein ? .4 : .55 + .45 * s, F_RAIN, (t * 70 + s * 150) % 360];
+    } },
+];
+const MIX = { id: 'mix', name: 'Mixed swarm', latin: 'Papilionoidea', accent: '#d9dee8',
+  fact: 'Every click releases a random species. Real butterflies number about 19,000 described species.' };
+
+/* precompute wing samples per species: split into fore/hind lists so lighting stays per quarter */
+function buildWing(sp) {
+  const rand = rng(sp.id.length * 7919 + sp.id.charCodeAt(0));
+  const fore = [], hind = [];
+  const NT = 230;
+  for (let i = 0; i < NT; i++) {
+    const t = .03 + (i + .5) / NT * (Math.PI - .06);
+    const R = sp.shape(t);
+    const ns = Math.max(5, Math.round(R * 22));
+    for (let j = 0; j < ns; j++) {
+      const tt = t + (rand() - .5) * (Math.PI / NT);
+      const s = Math.sqrt((j + rand()) / ns);
+      const r = s * sp.shape(tt);
+      const x = Math.sin(tt) * r, y = Math.cos(tt) * r;
+      const h = tt > (sp.split || 1.62);
+      const p = sp.paint(tt, s, x, y, h);
+      (h ? hind : fore).push(x, y, p[0], p[1], p[2], p[3], p[4], p[5]);
+    }
+  }
+  return { fore: new Float32Array(fore), hind: new Float32Array(hind) };
+}
+function buildBody() {
+  const pts = [];
+  const ring = (y, r, n, kind) => { for (let k = 0; k < n; k++) { const a = k / n * TAU; pts.push(r * Math.cos(a), y, r * Math.sin(a), Math.cos(a), 0, Math.sin(a), kind); } };
+  for (let i = 0; i <= 26; i++) { const u = i / 26, y = -1.4 + u * 1.2; ring(y, .03 + .11 * Math.pow(Math.sin(Math.PI * (.08 + u * .92)), .7), 12, 0); }
+  for (let i = 0; i <= 10; i++) { const u = i / 10, y = -.2 + u * .62; ring(y, .17 * Math.sqrt(Math.max(0, 1 - ((u - .5) * 1.9) ** 2)) + .03, 14, 0); }
+  for (let i = 0; i <= 6; i++) { const u = i / 6, y = .48 + u * .24; ring(y, .12 * Math.sqrt(Math.max(0, 1 - ((u - .5) * 2) ** 2)) + .02, 12, 0); }
+  for (const side of [-1, 1]) {
+    for (let k = 0; k <= 28; k++) {
+      const u = k / 28;
+      pts.push(side * (.05 + .5 * u), .7 + 1.3 * u, .1 + .32 * u * u, 0, 0, 1, 1);
+    }
+    for (let k = 0; k < 8; k++) { const a = k / 8 * TAU; pts.push(side * .55 + .045 * Math.cos(a), 2.0, .42 + .045 * Math.sin(a), Math.cos(a), 0, Math.sin(a), 1); }
+  }
+  return new Float32Array(pts);
+}
+SPECIES.forEach(sp => { sp.wing = buildWing(sp); sp.rgb = hexRgb(sp.accent); });
+MIX.rgb = hexRgb(MIX.accent);
+const BODY = buildBody();
+function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+
+/* ---------- state ---------- */
+const GLYPHS = {
+  classic: ' .:-=+*#%@',
+  dense: " .'`^\",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
+  binary: ' .:01',
+  blocks: ' .:░▒▓█',
+};
+const state = { species: 0, glyphs: 'classic', res: 1, color: true, follow: false, paused: false };
+try { const s = JSON.parse(localStorage.getItem('lepi-prefs') || '{}'); Object.assign(state, s); state.paused = false; } catch (e) {}
+const save = () => { try { localStorage.setItem('lepi-prefs', JSON.stringify({ species: state.species, glyphs: state.glyphs, res: state.res, color: state.color })); } catch (e) {} };
+
+const cam = { yaw: .5, pitch: .62, dist: 7, tx: 0, ty: 0, tz: 0, lastTouch: -10 };
+let flock = [], particles = [];
+let time = 0;
+
+const stars = [];
+{ const r = rng(42); for (let i = 0; i < 520; i++) { const u = r() * 2 - 1, a = r() * TAU, d = 24 + r() * 14, q = Math.sqrt(1 - u * u); stars.push([q * Math.cos(a) * d, u * d * .7, q * Math.sin(a) * d, r() < .07 ? 1 : 0, r() * TAU]); } }
+const dust = [];
+{ const r = rng(7); for (let i = 0; i < 140; i++) dust.push([r() * 16 - 8, r() * 9 - 4.5, r() * 16 - 8, .05 + r() * .12, r() * TAU]); }
+
+function newButterfly(si, pos, hero) {
+  const a = Math.random() * TAU;
+  return { si, pos: pos.slice(), vel: [Math.sin(a) * .4, 0, Math.cos(a) * .4], yaw: a, bank: 0,
+    phase: Math.random() * TAU, amp: 1, gliding: false, glideT: 1 + Math.random() * 3,
+    scale: hero ? .92 : .34 + Math.random() * .18, target: pos.slice(), retarget: 0, emit: 0,
+    off: [Math.random() * 2 - 1, Math.random() - .5, Math.random() * 2 - 1], born: time };
+}
+function speciesFor() { return state.species >= SPECIES.length ? (Math.random() * SPECIES.length) | 0 : state.species; }
+function reset() { flock = [newButterfly(speciesFor(), [0, 0, 0], true)]; particles = []; }
+
+/* ---------- render buffers ---------- */
+let W = 0, H = 0, dpr = 1, cols = 0, rows = 0, cw = 7, ch = 12, fs = 12, focal = 800;
+let zb, lb, cb, rb, gb, bb;
+function resize() {
+  W = innerWidth; H = innerHeight; dpr = Math.min(devicePixelRatio || 1, 2);
+  cvs.width = Math.round(W * dpr); cvs.height = Math.round(H * dpr);
+  fs = Math.max(6, Math.round(clamp(Math.min(W, H * 1.6) / 112, 7, 14) * state.res));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = `${fs}px ${getComputedStyle(document.documentElement).getPropertyValue('--mono')}`;
+  ctx.textBaseline = 'top';
+  cw = ctx.measureText('M').width; ch = fs;
+  cols = Math.ceil(W / cw); rows = Math.ceil(H / ch);
+  const n = cols * rows;
+  zb = new Float32Array(n); lb = new Float32Array(n); cb = new Uint16Array(n);
+  rb = new Uint8ClampedArray(n); gb = new Uint8ClampedArray(n); bb = new Uint8ClampedArray(n);
+  focal = Math.min(W * 1.3, H * 1.5) * .9;
+}
+
+/* camera basis, refreshed each frame */
+let cX, cY, cZ, fX, fY, fZ, rX, rY, rZ, uX, uY, uZ, halfW, halfH, invCw, invCh;
+function setCamera() {
+  const cp = Math.cos(cam.pitch);
+  cX = cam.tx + cam.dist * Math.sin(cam.yaw) * cp; cY = cam.ty + cam.dist * Math.sin(cam.pitch); cZ = cam.tz + cam.dist * Math.cos(cam.yaw) * cp;
+  fX = cam.tx - cX; fY = cam.ty - cY; fZ = cam.tz - cZ; let l = Math.hypot(fX, fY, fZ); fX /= l; fY /= l; fZ /= l;
+  rX = -fZ; rY = 0; rZ = fX; l = Math.hypot(rX, rZ) || 1; rX /= l; rZ /= l;
+  uX = rY * fZ - rZ * fY; uY = rZ * fX - rX * fZ; uZ = rX * fY - rY * fX;
+  halfW = W / 2; halfH = H / 2; invCw = 1 / cw; invCh = 1 / ch;
+}
+function plot(wx, wy, wz, lum, r, g, b, code) {
+  const dx = wx - cX, dy = wy - cY, dz = wz - cZ;
+  const zc = dx * fX + dy * fY + dz * fZ;
+  if (zc < .25) return;
+  const inv = focal / zc;
+  const sx = halfW + (dx * rX + dy * rY + dz * rZ) * inv;
+  const sy = halfH - (dx * uX + dy * uY + dz * uZ) * inv;
+  if (sx < 0 || sy < 0) return;
+  const col = (sx * invCw) | 0, row = (sy * invCh) | 0;
+  if (col >= cols || row >= rows) return;
+  const i = row * cols + col;
+  if (zc >= zb[i]) return;
+  zb[i] = zc; lb[i] = lum; cb[i] = code; rb[i] = r; gb[i] = g; bb[i] = b;
+}
+
+/* light from upper-left-front */
+const LX = -.45, LY = .8, LZ = .4, LL = Math.hypot(LX, LY, LZ);
+const lx = LX / LL, ly = LY / LL, lz = LZ / LL;
+
+function basisOf(b) {
+  const hx = Math.sin(b.yaw), hz = Math.cos(b.yaw);
+  let Fx = hx, Fy = .38 + clamp(b.vel[1], -1, 1) * .5, Fz = hz; let l = Math.hypot(Fx, Fy, Fz); Fx /= l; Fy /= l; Fz /= l;
+  let Ux = -Fy * Fx, Uy = 1 - Fy * Fy, Uz = -Fy * Fz; l = Math.hypot(Ux, Uy, Uz); Ux /= l; Uy /= l; Uz /= l;
+  let Rx = Fy * Uz - Fz * Uy, Ry = Fz * Ux - Fx * Uz, Rz = Fx * Uy - Fy * Ux;
+  const cb_ = Math.cos(b.bank), sb = Math.sin(b.bank);
+  const R2 = [Rx * cb_ + Ux * sb, Ry * cb_ + Uy * sb, Rz * cb_ + Uz * sb];
+  const U2 = [Ux * cb_ - Rx * sb, Uy * cb_ - Ry * sb, Uz * cb_ - Rz * sb];
+  return [R2, [Fx, Fy, Fz], U2];
+}
+
+function renderButterfly(b) {
+  const sp = SPECIES[b.si], S = b.scale;
+  const [R, F, U] = basisOf(b);
+  const bob = -.22 * S * b.amp * Math.sin(b.phase);
+  const Px = b.pos[0], Py = b.pos[1] + bob, Pz = b.pos[2];
+  let vx = cX - Px, vy = cY - Py, vz = cZ - Pz; const vd = Math.hypot(vx, vy, vz); vx /= vd; vy /= vd; vz /= vd;
+  const depth = (Px - cX) * fX + (Py - cY) * fY + (Pz - cZ) * fZ;
+  const fog = clamp(1.25 - (depth - cam.dist) / (cam.dist * 1.3), .35, 1);
+  let hx = lx + vx, hy = ly + vy, hz = lz + vz; const hl = Math.hypot(hx, hy, hz); hx /= hl; hy /= hl; hz /= hl;
+  const t0 = time;
+
+  for (let q = 0; q < 4; q++) {
+    const hind = q & 1, side = q < 2 ? 1 : -1;
+    const A = .48 + (hind ? .8 : .86) * b.amp * Math.sin(b.phase - (hind ? .38 : 0));
+    const c = Math.cos(A), s = Math.sin(A);
+    // local normal: right (-s,0,c), left (s,0,c)
+    const nlx = -side * s, nlz = c;
+    let nx = R[0] * nlx + U[0] * nlz, ny = R[1] * nlx + U[1] * nlz, nz = R[2] * nlx + U[2] * nlz;
+    let ndv = nx * vx + ny * vy + nz * vz; const under = ndv < 0;
+    if (under) { nx = -nx; ny = -ny; nz = -nz; ndv = -ndv; }
+    const diff = Math.abs(nx * lx + ny * ly + nz * lz);
+    const Lq = (.16 + .84 * diff) * (under ? .78 : 1);
+    const spec = Math.pow(Math.max(0, nx * hx + ny * hy + nz * hz), 28) * sp.gloss;
+    const shade = .4 + .8 * Lq;
+    const ir = hsl(198 + 78 * (1 - ndv), .92, .36 + .3 * ndv);
+    const arr = hind ? sp.wing.hind : sp.wing.fore;
+    // per-point transform: local (side*x*c, y, x*s + camber)
+    const ax = side * c * S, az = s * S;
+    for (let i = 0; i < arr.length; i += 8) {
+      const x = arr[i], y = arr[i + 1], fl = arr[i + 6];
+      const camber = -.05 * x * x * S;
+      const lxw = x * ax, lyw = y * S, lzw = x * az + camber;
+      const wx = Px + lxw * R[0] + lyw * F[0] + lzw * U[0];
+      const wy = Py + lxw * R[1] + lyw * F[1] + lzw * U[1];
+      const wz = Pz + lxw * R[2] + lyw * F[2] + lzw * U[2];
+      let pr = arr[i + 2], pg = arr[i + 3], pb = arr[i + 4]; const pl = arr[i + 5];
+      if (fl === F_IRID) { pr = ir[0]; pg = ir[1]; pb = ir[2]; }
+      else if (fl === F_RAIN) { const hh = ((arr[i + 7] + t0 * 50) % 360) | 0; pr = HUE[hh * 3]; pg = HUE[hh * 3 + 1]; pb = HUE[hh * 3 + 2]; }
+      let lum = pl * (.22 + .78 * Lq) + spec * .6;
+      let sh = shade;
+      if (fl === F_GLASS) { lum *= .55; sh *= .65; }
+      const sp255 = spec * 190;
+      plot(wx, wy, wz, lum * (.55 + .45 * fog),
+        (pr * sh + sp255) * fog + 10, (pg * sh + sp255) * fog + 10, (pb * sh + sp255) * fog + 12, 0);
+    }
+  }
+  // body + antennae
+  const bc = sp.body;
+  for (let i = 0; i < BODY.length; i += 7) {
+    const x = BODY[i] * S, y = BODY[i + 1] * S, z = BODY[i + 2] * S;
+    const wx = Px + x * R[0] + y * F[0] + z * U[0];
+    const wy = Py + x * R[1] + y * F[1] + z * U[1];
+    const wz = Pz + x * R[2] + y * F[2] + z * U[2];
+    const nx = BODY[i + 3], nz = BODY[i + 5];
+    const Nx = R[0] * nx + U[0] * nz, Ny = R[1] * nx + U[1] * nz, Nz = R[2] * nx + U[2] * nz;
+    const d = Math.max(0, Nx * lx + Ny * ly + Nz * lz);
+    const ant = BODY[i + 6] === 1;
+    const L = ant ? .45 : .2 + .8 * d;
+    const sh = (.45 + .9 * L) * fog;
+    plot(wx, wy, wz, L * .9, bc[0] * sh + 14, bc[1] * sh + 14, bc[2] * sh + 14, 0);
+  }
+}
+
+/* ---------- simulation ---------- */
+let pointerWorld = null;
+function update(dt) {
+  const hero = flock.length === 1;
+  let mx = 0, my = 0, mz = 0;
+  for (const b of flock) {
+    const sp = SPECIES[b.si];
+    let tx, ty, tz;
+    if (state.follow && pointerWorld) {
+      const k = hero ? .3 : .9;
+      tx = pointerWorld[0] + b.off[0] * k; ty = pointerWorld[1] + b.off[1] * k; tz = pointerWorld[2] + b.off[2] * k;
+    } else {
+      b.retarget -= dt;
+      const dd = Math.hypot(b.target[0] - b.pos[0], b.target[1] - b.pos[1], b.target[2] - b.pos[2]);
+      if (dd < .35 || b.retarget < 0) {
+        const bx = hero ? .8 : 3.2, by = hero ? .35 : 1.5, bz = hero ? .8 : 2.5;
+        b.target = [(Math.random() * 2 - 1) * bx, (Math.random() * 2 - 1) * by, (Math.random() * 2 - 1) * bz];
+        b.retarget = 3 + Math.random() * 4;
+      }
+      [tx, ty, tz] = b.target;
+    }
+    let dx = tx - b.pos[0], dy = ty - b.pos[1], dz = tz - b.pos[2];
+    const d = Math.hypot(dx, dy, dz) || 1;
+    const spd = (hero ? .5 : 1.15) * Math.min(1, d / .8) * (b.gliding ? .8 : 1);
+    dx = dx / d * spd; dy = dy / d * spd; dz = dz / d * spd;
+    const k = Math.min(1, dt * 1.4);
+    b.vel[0] += (dx - b.vel[0]) * k; b.vel[1] += (dy - b.vel[1]) * k; b.vel[2] += (dz - b.vel[2]) * k;
+    b.pos[0] += b.vel[0] * dt; b.pos[1] += b.vel[1] * dt; b.pos[2] += b.vel[2] * dt;
+    const hs = Math.hypot(b.vel[0], b.vel[2]);
+    if (hs > .04) {
+      let diff = Math.atan2(b.vel[0], b.vel[2]) - b.yaw;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      b.yaw += diff * Math.min(1, dt * 2.2);
+      b.bank += (clamp(-diff * .9, -.55, .55) - b.bank) * Math.min(1, dt * 3);
+    }
+    b.glideT -= dt;
+    if (b.glideT < 0) {
+      if (b.gliding) { b.gliding = false; b.glideT = 2 + Math.random() * 5; }
+      else if (Math.random() < sp.glide) { b.gliding = true; b.glideT = .7 + Math.random() * 1.3; }
+      else b.glideT = 1 + Math.random() * 3;
+    }
+    b.amp += ((b.gliding ? .07 : 1) - b.amp) * Math.min(1, dt * 4);
+    b.phase += TAU * sp.hz * dt * (b.gliding ? .4 : 1);
+    // pollen trail
+    b.emit -= dt;
+    if (b.emit < 0 && particles.length < 1800) {
+      b.emit = hero ? .035 : .07;
+      const [, F] = basisOf(b);
+      particles.push({ x: b.pos[0] - F[0] * .5 * b.scale + (Math.random() - .5) * .1, y: b.pos[1] - F[1] * .5 * b.scale, z: b.pos[2] - F[2] * .5 * b.scale + (Math.random() - .5) * .1,
+        vx: -b.vel[0] * .15 + (Math.random() - .5) * .25, vy: -.08 + (Math.random() - .5) * .15, vz: -b.vel[2] * .15 + (Math.random() - .5) * .25,
+        life: 1.8, max: 1.8, c: sp.rgb });
+    }
+    mx += b.pos[0]; my += b.pos[1]; mz += b.pos[2];
+  }
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= dt;
+    if (p.life <= 0) { particles[i] = particles[particles.length - 1]; particles.pop(); continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vx *= .985; p.vz *= .985;
+  }
+  for (const d of dust) { d[1] += d[3] * dt; if (d[1] > 4.5) d[1] = -4.5; }
+  // camera follows the flock centroid
+  const n = flock.length || 1, kk = Math.min(1, dt * 1.2);
+  cam.tx += (mx / n - cam.tx) * kk; cam.ty += (my / n - cam.ty) * kk; cam.tz += (mz / n - cam.tz) * kk;
+  if (!dragging && time - cam.lastTouch > 3 && !reduceMotion) cam.yaw += dt * .16;
+}
+
+/* ---------- draw ---------- */
+const CHARS = [];
+for (let i = 0; i < 128; i++) CHARS[i] = String.fromCharCode(i);
+let glyphCount = 0;
+function frame() {
+  zb.fill(Infinity);
+  setCamera();
+  for (const s of stars) {
+    const tw = s[3] ? .5 + .5 * Math.sin(time * 2.2 + s[4]) : 1;
+    const v = s[3] ? 90 + 100 * tw : 54;
+    plot(s[0] + cam.tx, s[1] + cam.ty, s[2] + cam.tz, 0, v * .8, v * .85, v, s[3] && tw > .6 ? 43 : 46);
+  }
+  for (const d of dust) {
+    const tw = .5 + .5 * Math.sin(time * .9 + d[4]);
+    plot(d[0], d[1], d[2], 0, 70 + 60 * tw, 74 + 60 * tw, 84 + 60 * tw, tw > .8 ? 39 : 46);
+  }
+  for (const b of flock) renderButterfly(b);
+  for (const p of particles) {
+    const r = p.life / p.max;
+    const code = r > .78 ? 42 : r > .55 ? 43 : r > .3 ? 58 : 46;
+    const k = .25 + .75 * r;
+    plot(p.x, p.y, p.z, 0, p.c[0] * k, p.c[1] * k, p.c[2] * k, code);
+  }
+
+  ctx.fillStyle = '#07080b';
+  ctx.fillRect(0, 0, W, H);
+  const ramp = GLYPHS[state.glyphs], rn = ramp.length - 1;
+  const mono = !state.color;
+  if (mono) ctx.fillStyle = '#d6dce6';
+  let count = 0;
+  for (let row = 0, i = 0; row < rows; row++) {
+    const y = row * ch;
+    for (let col = 0; col < cols; col++, i++) {
+      if (zb[i] === Infinity) continue;
+      const code = cb[i];
+      let chr;
+      if (code) chr = CHARS[code];
+      else { const k = 1 + ((clamp(lb[i], 0, 1) * (rn - .001)) | 0); chr = ramp[k > rn ? rn : k]; }
+      if (mono) {
+        if (code) { ctx.fillStyle = '#5b6372'; ctx.fillText(chr, col * cw, y); ctx.fillStyle = '#d6dce6'; continue; }
+      } else ctx.fillStyle = `rgb(${rb[i]},${gb[i]},${bb[i]})`;
+      ctx.fillText(chr, col * cw, y);
+      count++;
+    }
+  }
+  glyphCount = count;
+}
+
+/* ---------- loop ---------- */
+let last = performance.now(), fpsS = 60, statT = 0;
+const statsEl = document.getElementById('stats');
+function tick(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (!state.paused) { time += dt; update(dt); }
+  else if (!dragging && time - cam.lastTouch > 3) {}
+  frame();
+  fpsS += ((1 / Math.max(dt, 1e-3)) - fpsS) * .05;
+  statT -= dt;
+  if (statT < 0) {
+    statT = .4;
+    const sp = SPECIES[flock[0] ? flock[0].si : 0];
+    statsEl.innerHTML = `<span>${flock.length}</span> ${flock.length === 1 ? 'butterfly' : 'butterflies'} · <span>${Math.round(fpsS)}</span> fps<br>` +
+      `<span class="long"><span>${cols}×${rows}</span> cells · <span>${glyphCount.toLocaleString()}</span> glyphs<br></span>` +
+      `wingbeat <span>${sp.hz.toFixed(1)} Hz</span>${state.paused ? ' · <span>paused</span>' : ''}`;
+  }
+  requestAnimationFrame(tick);
+}
+
+/* ---------- input ---------- */
+let dragging = false, down = null;
+const hint = document.getElementById('hint');
+const dismissHint = () => hint.classList.add('gone');
+setTimeout(dismissHint, 9000);
+function screenToWorld(px, py) {
+  setCamera();
+  let dx = fX + rX * (px - halfW) / focal - uX * (py - halfH) / focal;
+  let dy = fY + rY * (px - halfW) / focal - uY * (py - halfH) / focal;
+  let dz = fZ + rZ * (px - halfW) / focal - uZ * (py - halfH) / focal;
+  const l = Math.hypot(dx, dy, dz);
+  return [cX + dx / l * cam.dist, cY + dy / l * cam.dist, cZ + dz / l * cam.dist];
+}
+cvs.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, moved: false }; cvs.setPointerCapture(e.pointerId); });
+cvs.addEventListener('pointermove', e => {
+  pointerWorld = screenToWorld(e.clientX, e.clientY);
+  if (!down) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y;
+  if (!down.moved && Math.hypot(dx, dy) > 5) { down.moved = true; dragging = true; cvs.classList.add('dragging'); dismissHint(); }
+  if (down.moved) {
+    cam.yaw -= dx * .006; cam.pitch = clamp(cam.pitch + dy * .004, -1.2, 1.25);
+    down.x = e.clientX; down.y = e.clientY; cam.lastTouch = time;
+  }
+});
+cvs.addEventListener('pointerup', e => {
+  if (down && !down.moved) {
+    const p = screenToWorld(e.clientX, e.clientY);
+    if (flock.length === 1 && flock[0].scale > .6) flock[0].scale = .55;
+    flock.push(newButterfly(speciesFor(), p, false));
+    if (flock.length > 30) flock.shift();
+    const c = SPECIES[flock[flock.length - 1].si].rgb;
+    for (let i = 0; i < 40; i++) { const a = Math.random() * TAU, u = Math.random() * 2 - 1, q = Math.sqrt(1 - u * u), s = .6 + Math.random() * .9;
+      particles.push({ x: p[0], y: p[1], z: p[2], vx: q * Math.cos(a) * s, vy: u * s, vz: q * Math.sin(a) * s, life: 1.2, max: 1.2, c }); }
+    dismissHint();
+  }
+  down = null; dragging = false; cvs.classList.remove('dragging');
+});
+cvs.addEventListener('pointerleave', () => { if (!down) pointerWorld = null; });
+cvs.addEventListener('wheel', e => { e.preventDefault(); cam.dist = clamp(cam.dist * Math.exp(e.deltaY * .001), 2.5, 22); dismissHint(); }, { passive: false });
+
+/* ---------- HUD ---------- */
+const spRow = document.getElementById('species');
+const ALL = [...SPECIES, MIX];
+ALL.forEach((sp, i) => {
+  const b = document.createElement('button');
+  b.id = 'sp-' + sp.id;
+  b.innerHTML = `<span class="sw" style="--c:${sp.accent}"></span>${sp.name}`;
+  b.addEventListener('click', () => setSpecies(i));
+  spRow.appendChild(b);
+});
+function setSpecies(i) {
+  state.species = i;
+  for (const b of flock) b.si = speciesFor();
+  syncHud(); save();
+}
+const $ = id => document.getElementById(id);
+function syncHud() {
+  const sp = ALL[state.species];
+  document.documentElement.style.setProperty('--accent', sp.accent);
+  ALL.forEach((s, i) => $('sp-' + s.id).setAttribute('aria-pressed', i === state.species));
+  $('sname').textContent = sp.name; $('slatin').textContent = sp.latin; $('sfact').textContent = sp.fact;
+  $('cmd').innerHTML = `$ <b>./lepidoptera</b> <span class="arg">--species ${sp.id} --glyphs ${state.glyphs}${state.color ? '' : ' --mono'}${state.follow ? ' --follow' : ''}</span><span class="cursor"></span>`;
+  $('color').setAttribute('aria-pressed', state.color);
+  $('follow').setAttribute('aria-pressed', state.follow);
+  $('pause').setAttribute('aria-pressed', state.paused);
+  $('glyphs').value = state.glyphs;
+  $('res').value = String(state.res);
+}
+$('glyphs').addEventListener('change', e => { state.glyphs = e.target.value; syncHud(); save(); });
+$('res').addEventListener('change', e => { state.res = +e.target.value; resize(); syncHud(); save(); });
+$('color').addEventListener('click', () => { state.color = !state.color; syncHud(); save(); });
+$('follow').addEventListener('click', () => { state.follow = !state.follow; syncHud(); });
+$('pause').addEventListener('click', () => { state.paused = !state.paused; syncHud(); });
+$('reset').addEventListener('click', () => { reset(); cam.dist = 7; cam.pitch = .62; });
+const toast = $('toast'); let toastT;
+function showToast(msg) { toast.textContent = msg; toast.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => toast.classList.remove('on'), 1800); }
+$('copy').addEventListener('click', () => {
+  const ramp = GLYPHS[state.glyphs], rn = ramp.length - 1, lines = [];
+  for (let row = 0; row < rows; row++) {
+    let s = '';
+    for (let col = 0; col < cols; col++) {
+      const i = row * cols + col;
+      if (zb[i] === Infinity) { s += ' '; continue; }
+      const code = cb[i];
+      if (code) { s += code === 46 && lb[i] === 0 && rb[i] < 120 ? ' ' : CHARS[code]; continue; }
+      const k = 1 + ((clamp(lb[i], 0, 1) * (rn - .001)) | 0); s += ramp[k > rn ? rn : k];
+    }
+    lines.push(s.replace(/\s+$/, ''));
+  }
+  while (lines.length && !lines[0]) lines.shift();
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  const ind = Math.min(...lines.filter(l => l).map(l => l.match(/^ */)[0].length));
+  const text = lines.map(l => l.slice(ind)).join('\n');
+  const fallback = () => { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); showToast(`Copied ${lines.length} lines`); } catch (e) { showToast('Copy blocked by this browser'); } ta.remove(); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => showToast(`Copied ${lines.length} lines of ASCII`), fallback);
+  else fallback();
+});
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '7') setSpecies(+k - 1);
+  else if (k === ' ') { e.preventDefault(); state.paused = !state.paused; syncHud(); }
+  else if (k === 'c') $('color').click();
+  else if (k === 'f') $('follow').click();
+  else if (k === 'g') { const ks = Object.keys(GLYPHS); state.glyphs = ks[(ks.indexOf(state.glyphs) + 1) % ks.length]; syncHud(); save(); }
+});
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(resize, 120); });
+
+/* ---------- boot ---------- */
+if (!(state.species >= 0 && state.species < ALL.length)) state.species = 0;
+if (!GLYPHS[state.glyphs]) state.glyphs = 'classic';
+if (![.72, 1, 1.45].includes(state.res)) state.res = 1;
+reset();
+syncHud();
+const fontReady = document.fonts ? Promise.race([document.fonts.load('12px "JetBrains Mono"'), new Promise(r => setTimeout(r, 1500))]) : Promise.resolve();
+resize();
+requestAnimationFrame(tick);
+fontReady.then(resize, resize);
+})();
+</script>
+</body>
+</html>
